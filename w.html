@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mobile Weather App</title>
+
+<!-- Leaflet -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+<style>
+:root{
+  --bg:#0b0d12;
+  --card:#141824;
+  --soft:#1b2030;
+  --text:#fff;
+  --muted:#9aa0b2;
+  --radius:20px;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:system-ui,sans-serif;
+  background:var(--bg);
+  color:var(--text);
+}
+header{padding:16px}
+header input{
+  width:100%;
+  padding:14px;
+  border-radius:16px;
+  border:none;
+  background:var(--card);
+  color:white;
+  font-size:16px;
+}
+main{
+  padding:0 16px 24px;
+  display:flex;
+  flex-direction:column;
+  gap:16px;
+}
+.card{
+  background:var(--card);
+  border-radius:var(--radius);
+  padding:20px;
+}
+.today h1{
+  font-size:56px;
+  margin:10px 0;
+}
+.today small{color:var(--muted)}
+.stats{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  margin-top:16px;
+  font-size:13px;
+  color:var(--muted);
+  text-align:center;
+}
+.forecast{
+  display:flex;
+  gap:12px;
+  overflow-x:auto;
+}
+.day{
+  min-width:80px;
+  background:var(--soft);
+  border-radius:14px;
+  padding:12px;
+  text-align:center;
+}
+.day img{
+  width:32px;
+  margin:6px 0;
+}
+#map{
+  height:220px;
+  border-radius:var(--radius);
+  overflow:hidden;
+}
+.city{
+  background:var(--soft);
+  border-radius:14px;
+  padding:12px;
+  margin-bottom:8px;
+  cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <input id="search" placeholder="Search city...">
+</header>
+
+<main>
+
+  <div class="card today" id="today"></div>
+
+  <div class="forecast" id="forecast"></div>
+
+  <div class="card">
+    <small>Chance of rain</small>
+    <canvas id="rainChart" height="140"></canvas>
+  </div>
+
+  <div id="map"></div>
+
+  <div class="card">
+    <small>Saved cities</small>
+    <div id="cities"></div>
+  </div>
+
+</main>
+
+<script>
+const API_KEY = "0a3bf84b9a07933fddd5776f0fe7258d";
+
+let map, marker, chart;
+
+/* ================= MAP ================= */
+function initMap(){
+  map = L.map("map",{zoomControl:false}).setView([25,55],4);
+  L.tileLayer(
+    "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+  ).addTo(map);
+  marker = L.marker([25,55]).addTo(map);
+}
+
+/* ================= API ================= */
+async function getWeather(city){
+  const r = await fetch(
+    `https://api.openweathermap.org/data/2.5/weather?q=${city}&units=metric&appid=${API_KEY}`
+  );
+  if(!r.ok){ alert("City not found"); return null; }
+  return r.json();
+}
+
+async function getForecast(city){
+  const r = await fetch(
+    `https://api.openweathermap.org/data/2.5/forecast?q=${city}&units=metric&appid=${API_KEY}`
+  );
+  if(!r.ok) return null;
+  return r.json();
+}
+
+/* ============ FORECAST PARSER ============ */
+function parseDaily(list){
+  const days=[];
+  for(let i=0;i<list.length;i+=8){
+    days.push(list[i]); // كل 24 ساعة
+  }
+  return days.slice(0,7);
+}
+
+/* ================= UI ================= */
+function showToday(d){
+  today.innerHTML=`
+    <small>${new Date().toDateString()}</small>
+    <h1>${Math.round(d.main.temp)}°</h1>
+    <small>${d.weather[0].description}</small>
+    <div class="stats">
+      <div>💨 ${d.wind.speed}</div>
+      <div>💧 ${d.main.humidity}%</div>
+      <div>🌡 ${d.main.pressure}</div>
+    </div>
+  `;
+}
+
+function showForecast(data){
+  const days=parseDaily(data.list);
+
+  forecast.innerHTML=days.map(d=>`
+    <div class="day">
+      <small>${new Date(d.dt*1000).toLocaleDateString("en",{weekday:"short"})}</small>
+      <img src="https://openweathermap.org/img/wn/${d.weather[0].icon}.png">
+      <div>${Math.round(d.main.temp)}°</div>
+    </div>
+  `).join("");
+
+  drawChart(days);
+}
+
+/* ================= CHART ================= */
+function drawChart(days){
+  const ctx=document.getElementById("rainChart").getContext("2d");
+  const data=days.map(d=>Math.round((d.pop||0)*100));
+  const labels=days.map(d=>
+    new Date(d.dt*1000).toLocaleDateString("en",{weekday:"short"})
+  );
+
+  if(chart) chart.destroy();
+
+  chart=new Chart(ctx,{
+    type:"bar",
+    data:{
+      labels,
+      datasets:[{
+        data,
+        backgroundColor:"#cfe1ff",
+        borderRadius:6
+      }]
+    },
+    options:{
+      plugins:{legend:{display:false}},
+      scales:{
+        y:{display:false,suggestedMax:100},
+        x:{ticks:{color:"#9aa0b2"}}
+      }
+    }
+  });
+}
+
+/* ================= STORAGE ================= */
+function saveCity(city){
+  let c=JSON.parse(localStorage.getItem("cities"))||[];
+  if(!c.includes(city)){
+    c.push(city);
+    localStorage.setItem("cities",JSON.stringify(c));
+  }
+  showCities();
+}
+
+function showCities(){
+  const c=JSON.parse(localStorage.getItem("cities"))||[];
+  cities.innerHTML=c.map(city=>
+    `<div class="city" onclick="loadCity('${city}')">${city} ➜</div>`
+  ).join("");
+}
+
+/* ================= MAIN ================= */
+async function loadCity(city){
+  const w=await getWeather(city);
+  if(!w) return;
+
+  showToday(w);
+  map.setView([w.coord.lat,w.coord.lon],6);
+  marker.setLatLng([w.coord.lat,w.coord.lon]);
+  saveCity(city);
+
+  const f=await getForecast(city);
+  if(f) showForecast(f);
+}
+
+search.addEventListener("keydown",e=>{
+  if(e.key==="Enter") loadCity(search.value);
+});
+
+/* ================= INIT ================= */
+initMap();
+showCities();
+loadCity("Tunis");
+</script>
+
+</body>
+</html>
